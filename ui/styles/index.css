@@ -1,36 +1,57 @@
 @import "tailwindcss";
 
+/* Tailwind v4: make the `dark:` variant follow the app's own theme class
+   instead of the OS setting (this was the old progress-bar bug). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @layer base {
   :root {
-    --bg-app: #f8fafc;
-    --bg-sidebar: #f1f5f9;
-    --bg-card: #ffffff;
-    --bg-elevated: #f1f5f9;
-    --bg-input: #ffffff;
-    --border-subtle: #e2e8f0;
-    --border-strong: #cbd5e1;
-    --text-primary: #0f172a;
-    --text-secondary: #475569;
-    --text-muted: #64748b;
-    --accent: #0284c7;
-    --accent-hover: #0369a1;
-    --accent-soft: rgba(2, 132, 199, 0.1);
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --glass-blur: 22px;
+    --glass-alpha: 0.07;
+
+    --bg-app: #dfe7f2;
+    --text-primary: #0e1626;
+    --text-secondary: #54657d;
+    --text-muted: #8494ab;
+    --glass: rgba(255, 255, 255, 0.48);
+    --glass-strong: rgba(255, 255, 255, 0.68);
+    --bg-card: var(--glass);
+    --bg-elevated: rgba(255, 255, 255, 0.55);
+    --bg-input: rgba(255, 255, 255, 0.5);
+    --bg-sidebar: var(--glass);
+    --border-subtle: rgba(20, 40, 80, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.8);
+    --specular: rgba(255, 255, 255, 0.9);
+    --track: rgba(20, 40, 80, 0.12);
+    --shadow: 0 24px 50px rgba(50, 80, 140, 0.2);
+    --blob-op: 0.5;
+    --ok: #059669;
+    --warn: #d97706;
+    --bad: #e11d48;
   }
 
   .dark {
-    --bg-app: #090b10;
-    --bg-sidebar: #0c0f16;
-    --bg-card: #11151f;
-    --bg-elevated: #171c29;
-    --bg-input: #0a0d14;
-    --border-subtle: rgba(148, 163, 184, 0.13);
-    --border-strong: rgba(148, 163, 184, 0.24);
-    --text-primary: #f1f5f9;
-    --text-secondary: #94a3b8;
-    --text-muted: #64748b;
-    --accent: #38bdf8;
-    --accent-hover: #0ea5e9;
-    --accent-soft: rgba(56, 189, 248, 0.12);
+    --bg-app: #06080e;
+    --text-primary: #f2f5fa;
+    --text-secondary: #98a5ba;
+    --text-muted: #66738a;
+    --glass: rgba(255, 255, 255, var(--glass-alpha));
+    --glass-strong: rgba(255, 255, 255, calc(var(--glass-alpha) + 0.04));
+    --bg-card: var(--glass);
+    --bg-elevated: rgba(255, 255, 255, 0.055);
+    --bg-input: rgba(255, 255, 255, 0.045);
+    --bg-sidebar: var(--glass);
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --specular: rgba(255, 255, 255, 0.32);
+    --track: rgba(255, 255, 255, 0.1);
+    --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    --blob-op: 0.4;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #fb7185;
   }
 
   * {
@@ -45,10 +66,11 @@
     margin: 0;
     background-color: var(--bg-app);
     color: var(--text-primary);
-    font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-family: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     user-select: none;
+    transition: background-color 0.45s ease, color 0.45s ease;
   }
 
   input,
@@ -58,6 +80,154 @@
   .selectable {
     user-select: text;
   }
+}
+
+/* ---------- liquid glass ---------- */
+
+.glass {
+  background: linear-gradient(135deg, var(--glass-strong), var(--glass) 55%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.7);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.7);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  box-shadow:
+    var(--shadow),
+    inset 0 1px 0 var(--specular),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+  position: relative;
+}
+
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13), transparent 38%);
+}
+
+.glass > * {
+  position: relative;
+}
+
+/* Glass switched off: solid panels, no backdrop blur, no colour blobs. */
+.no-glass .glass {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--glass-strong);
+}
+
+.no-glass .glass::before {
+  display: none;
+}
+
+.dark .no-glass .glass,
+.dark.no-glass .glass {
+  background: #141a28;
+}
+
+.no-glass .app-bg {
+  display: none;
+}
+
+/* Animated accent blobs behind the glass. */
+.app-bg {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(70px);
+  opacity: var(--blob-op);
+  transition: background 0.6s ease;
+  will-change: transform;
+}
+
+.blob-1 {
+  width: 560px;
+  height: 560px;
+  left: -140px;
+  top: -180px;
+  background: var(--accent);
+  animation: drift1 26s ease-in-out infinite alternate;
+}
+
+.blob-2 {
+  width: 480px;
+  height: 480px;
+  right: -120px;
+  top: 6%;
+  background: var(--accent-2);
+  animation: drift2 32s ease-in-out infinite alternate;
+}
+
+.blob-3 {
+  width: 420px;
+  height: 420px;
+  left: 38%;
+  bottom: -220px;
+  background: var(--accent);
+  opacity: calc(var(--blob-op) * 0.55);
+  animation: drift1 38s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes drift1 {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(90px, 60px) scale(1.12); }
+}
+
+@keyframes drift2 {
+  from { transform: translate(0, 0) scale(1.05); }
+  to { transform: translate(-80px, 90px) scale(0.94); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blob {
+    animation: none;
+  }
+}
+
+/* ---------- shared pieces ---------- */
+
+.accent-gradient {
+  background: linear-gradient(140deg, var(--accent), var(--accent-2));
+}
+
+.btn-accent {
+  background: linear-gradient(140deg, var(--accent), var(--accent-2));
+  color: #fff;
+  box-shadow:
+    0 12px 28px color-mix(in srgb, var(--accent) 42%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+}
+
+.btn-accent:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.btn-accent:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.inner-panel {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+}
+
+.page-enter {
+  animation: page-rise 0.35s ease;
+}
+
+@keyframes page-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
 }
 
 ::-webkit-scrollbar {
@@ -70,10 +240,14 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(148, 163, 184, 0.28);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.36);
+  background: rgba(148, 163, 184, 0.45);
+}
+
+input[type="range"] {
+  accent-color: var(--accent);
 }
