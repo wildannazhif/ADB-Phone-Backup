@@ -1,12 +1,17 @@
-use std::path::Path;
-use std::sync::Arc;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
+use std::path::Path;
 use tauri::{AppHandle, Manager, State};
-use crate::db::{AppDatabase, AppSettings, BackupSessionRecord, DashboardOverview};
-use crate::python_bridge::{ActiveBackupMeta, BackendStateSnapshot, PythonSidecarManager};
 
-#[derive(Debug, Deserialize)]
+use crate::adb::{BrowseDirectoryResult, DeviceStatusPayload};
+use crate::db::{
+    AppDatabase, AppSettings, BackupSessionRecord, DashboardOverview, FailedFileRecord,
+};
+use crate::engine::{
+    inspect_destination as inspect_dest, BackupRequest, DestinationInspectResult, Engine,
+};
+
+#[derive(Debug, serde::Deserialize)]
 pub struct BrowseDirParams {
     pub serial: String,
     pub path: String,
@@ -15,17 +20,18 @@ pub struct BrowseDirParams {
     pub query: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct BackupRequestPayload {
-    pub job_id: Option<String>,
-    pub serial: String,
-    pub dest_dir: String,
-    pub auto_subfolder: Option<bool>,
-    pub preserve_timestamps: Option<bool>,
-    pub smart_auto_skip: Option<bool>,
-    pub device_model: Option<String>,
-    pub device_android_version: Option<String>,
-    pub targets: Value,
+#[derive(Debug, Serialize)]
+pub struct BackendStateSnapshot {
+    pub state: String,
+    pub engine: String,
+    pub adb_available: bool,
+    pub adb_path: Option<String>,
+    pub adb_version: Option<String>,
+    pub custom_adb_path: String,
+    pub devices: Vec<crate::adb::DeviceInfo>,
+    pub active_job_id: Option<String>,
+    pub paused: bool,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,175 +45,173 @@ pub struct AppInfo {
     pub arch: String,
 }
 
-#[tauri::command]
-pub fn get_backend_state(
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<BackendStateSnapshot, String> {
-    Ok(bridge.get_state_snapshot(""))
+fn snapshot(engine: &Engine, with_devices: bool) -> BackendStateSnapshot {
+    let status = engine.adb().status_payload(with_devices);
+    BackendStateSnapshot {
+        state: "ready".to_string(),
+        engine: "rust".to_string(),
+        adb_available: status.adb_available,
+        adb_path: status.adb_path,
+        adb_version: status.adb_version,
+        custom_adb_path: status.custom_adb_path,
+        devices: status.devices,
+        active_job_id: engine.active_job_id(),
+        paused: engine.is_paused(),
+        last_error: status.error,
+    }
 }
 
 #[tauri::command]
-pub fn restart_backend(
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<BackendStateSnapshot, String> {
-    bridge.shutdown();
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    bridge.start()?;
-    Ok(bridge.get_state_snapshot("starting"))
+pub async fn get_backend_state(engine: State<'_, Engine>) -> Result<BackendStateSnapshot, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || snapshot(&engine, true))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The engine is native now — "restart" just restarts the device tracker
+/// and refreshes the device list.
+#[tauri::command]
+pub async fn restart_backend(engine: State<'_, Engine>) -> Result<BackendStateSnapshot, String> {
+    engine.adb().kill_tracker();
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || snapshot(&engine, true))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn get_adb_status(
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<Value, String> {
-    bridge.send_request("get_adb_status", json!({}), 8)
+pub async fn get_adb_status(engine: State<'_, Engine>) -> Result<DeviceStatusPayload, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.adb().status_payload(false))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn set_adb_path(
+pub async fn set_adb_path(
     path: String,
-    bridge: State<'_, Arc<PythonSidecarManager>>,
+    engine: State<'_, Engine>,
     db: State<'_, AppDatabase>,
-) -> Result<Value, String> {
-    let clean_path = path.trim().to_string();
-    let res = bridge.send_request(
-        "set_adb_path",
-        json!({ "custom_adb_path": clean_path }),
-        8,
-    )?;
-
+) -> Result<DeviceStatusPayload, String> {
+    let clean = path.trim().to_string();
+    engine.adb().set_custom_path(clean.clone());
     if let Ok(mut settings) = db.get_settings() {
-        settings.custom_adb_path = clean_path;
+        settings.custom_adb_path = clean;
         let _ = db.update_settings(&settings);
     }
-
-    Ok(res)
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.adb().status_payload(true))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn list_devices(
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<Value, String> {
-    bridge.send_request("list_devices", json!({}), 15)
+pub async fn list_devices(engine: State<'_, Engine>) -> Result<DeviceStatusPayload, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.adb().status_payload(true))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn browse_directory(
+pub async fn browse_directory(
     params: BrowseDirParams,
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<Value, String> {
-    let offset = params.offset.unwrap_or(0);
-    let limit = params.limit.unwrap_or(200);
-    let query = params.query.unwrap_or_default();
-
-    bridge.send_request(
-        "browse_directory",
-        json!({
-            "serial": params.serial,
-            "path": params.path,
-            "offset": offset,
-            "limit": limit,
-            "query": query,
-        }),
-        25,
-    )
+    engine: State<'_, Engine>,
+) -> Result<BrowseDirectoryResult, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.adb().browse_directory(
+            &params.serial,
+            &params.path,
+            params.offset.unwrap_or(0),
+            params.limit.unwrap_or(200),
+            params.query.as_deref().unwrap_or(""),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn resolve_whatsapp_targets(
+pub async fn resolve_whatsapp_targets(
     serial: String,
-    bridge: State<'_, Arc<PythonSidecarManager>>,
+    engine: State<'_, Engine>,
 ) -> Result<Value, String> {
-    bridge.send_request(
-        "resolve_whatsapp_targets",
-        json!({ "serial": serial }),
-        15,
-    )
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let targets: Vec<Value> = engine
+            .adb()
+            .resolve_whatsapp_targets(&serial)
+            .into_iter()
+            .map(|(remote_path, subfolder)| json!({ "remote_path": remote_path, "subfolder": subfolder }))
+            .collect();
+        json!({ "targets": targets })
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn inspect_destination(
-    path: String,
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<Value, String> {
-    bridge.send_request(
-        "inspect_destination",
-        json!({ "path": path }),
-        5,
-    )
+pub fn inspect_destination(path: String) -> Result<DestinationInspectResult, String> {
+    Ok(inspect_dest(&path))
 }
 
 #[tauri::command]
-pub fn prescan_backup(
-    payload: BackupRequestPayload,
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<Value, String> {
-    let job_id = payload
-        .job_id
-        .clone()
-        .unwrap_or_else(|| format!("scan-{}", chrono::Utc::now().timestamp()));
-
-    let req_params = json!({
-        "job_id": job_id,
-        "serial": payload.serial,
-        "dest_dir": payload.dest_dir,
-        "auto_subfolder": payload.auto_subfolder.unwrap_or(false),
-        "device_model": payload.device_model.unwrap_or_else(|| "Android Device".into()),
-        "targets": payload.targets,
-    });
-
-    bridge.send_request("prescan_backup", req_params, 10)
+pub fn prescan_backup(payload: BackupRequest, engine: State<'_, Engine>) -> Result<Value, String> {
+    let job_id = engine.start_prescan(payload)?;
+    Ok(json!({ "job_id": job_id, "started": true }))
 }
 
 #[tauri::command]
-pub fn start_backup(
-    payload: BackupRequestPayload,
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<Value, String> {
-    let job_id = payload
-        .job_id
-        .clone()
-        .unwrap_or_else(|| format!("backup-{}", chrono::Utc::now().timestamp()));
-
-    let auto_subfolder = payload.auto_subfolder.unwrap_or(false);
-    let preserve_timestamps = payload.preserve_timestamps.unwrap_or(true);
-    let smart_auto_skip = payload.smart_auto_skip.unwrap_or(true);
-    let model = payload.device_model.clone().unwrap_or_else(|| "Android Device".into());
-    let android_ver = payload.device_android_version.clone().unwrap_or_default();
-    let targets_json = serde_json::to_string(&payload.targets).unwrap_or_else(|_| "{}".into());
-
-    bridge.set_active_backup_meta(ActiveBackupMeta {
-        job_id: job_id.clone(),
-        started_at: chrono::Utc::now().to_rfc3339(),
-        serial: payload.serial.clone(),
-        device_model: model.clone(),
-        device_android_version: android_ver,
-        dest_dir: payload.dest_dir.clone(),
-        targets_json,
-        preserve_timestamps,
-        auto_subfolder,
-        smart_auto_skip,
-    });
-
-    let req_params = json!({
-        "job_id": job_id,
-        "serial": payload.serial,
-        "dest_dir": payload.dest_dir,
-        "auto_subfolder": auto_subfolder,
-        "preserve_timestamps": preserve_timestamps,
-        "smart_auto_skip": smart_auto_skip,
-        "device_model": model,
-        "targets": payload.targets,
-    });
-
-    bridge.send_request("start_backup", req_params, 10)
+pub fn start_backup(payload: BackupRequest, engine: State<'_, Engine>) -> Result<Value, String> {
+    let job_id = engine.start_backup(payload)?;
+    Ok(json!({ "job_id": job_id, "started": true }))
 }
 
 #[tauri::command]
-pub fn cancel_backup(
-    bridge: State<'_, Arc<PythonSidecarManager>>,
-) -> Result<Value, String> {
-    bridge.cancel_backup()
+pub fn pause_backup(engine: State<'_, Engine>) -> Result<Value, String> {
+    Ok(json!({ "paused": engine.set_paused(true) }))
+}
+
+#[tauri::command]
+pub fn resume_backup(engine: State<'_, Engine>) -> Result<Value, String> {
+    Ok(json!({ "resumed": engine.set_paused(false) }))
+}
+
+#[tauri::command]
+pub fn cancel_backup(engine: State<'_, Engine>) -> Result<Value, String> {
+    let active = engine.cancel();
+    Ok(json!({ "cancelled": active.is_some(), "active_job_id": active }))
+}
+
+#[tauri::command]
+pub fn list_failed_files(db: State<'_, AppDatabase>) -> Result<Vec<FailedFileRecord>, String> {
+    db.list_failed_files().map_err(|e| e.to_string())
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct RetryParams {
+    pub serial: Option<String>,
+    pub verify_hash: Option<bool>,
+    pub versioning: Option<bool>,
+    pub parallel_workers: Option<u32>,
+}
+
+#[tauri::command]
+pub fn retry_failed_files(params: RetryParams, engine: State<'_, Engine>) -> Result<Value, String> {
+    let job_id = engine.start_retry(
+        params.serial.unwrap_or_default(),
+        params.verify_hash.unwrap_or(true),
+        params.versioning.unwrap_or(true),
+        params.parallel_workers.unwrap_or(3),
+    )?;
+    Ok(json!({ "job_id": job_id, "started": true }))
+}
+
+#[tauri::command]
+pub fn clear_failed_files(db: State<'_, AppDatabase>) -> Result<(), String> {
+    db.clear_failed_files().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -219,24 +223,17 @@ pub fn get_settings(db: State<'_, AppDatabase>) -> Result<AppSettings, String> {
 pub fn update_settings(
     settings: AppSettings,
     db: State<'_, AppDatabase>,
-    bridge: State<'_, Arc<PythonSidecarManager>>,
+    engine: State<'_, Engine>,
 ) -> Result<AppSettings, String> {
     let saved = db.update_settings(&settings).map_err(|e| e.to_string())?;
-
-    // Update backend custom ADB path if changed
-    let _ = bridge.send_request(
-        "set_adb_path",
-        json!({ "custom_adb_path": saved.custom_adb_path }),
-        5,
-    );
-
+    if engine.adb().custom_path() != saved.custom_adb_path {
+        engine.adb().set_custom_path(saved.custom_adb_path.clone());
+    }
     Ok(saved)
 }
 
 #[tauri::command]
-pub fn get_dashboard_overview(
-    db: State<'_, AppDatabase>,
-) -> Result<DashboardOverview, String> {
+pub fn get_dashboard_overview(db: State<'_, AppDatabase>) -> Result<DashboardOverview, String> {
     let default_dir = db
         .get_settings()
         .map(|s| s.default_backup_dir)
@@ -251,9 +248,8 @@ pub fn list_backup_history(
     offset: Option<usize>,
     db: State<'_, AppDatabase>,
 ) -> Result<Vec<BackupSessionRecord>, String> {
-    let lim = limit.unwrap_or(50);
-    let off = offset.unwrap_or(0);
-    db.list_backup_sessions(lim, off).map_err(|e| e.to_string())
+    db.list_backup_sessions(limit.unwrap_or(50), offset.unwrap_or(0))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -265,10 +261,7 @@ pub fn clear_backup_history(db: State<'_, AppDatabase>) -> Result<(), String> {
 pub fn get_log_info(db: State<'_, AppDatabase>) -> Result<Value, String> {
     let count = db.get_log_count().map_err(|e| e.to_string())?;
     let logs = db.list_logs(200).map_err(|e| e.to_string())?;
-    Ok(json!({
-        "total_count": count,
-        "recent": logs,
-    }))
+    Ok(json!({ "total_count": count, "recent": logs }))
 }
 
 #[tauri::command]
@@ -277,7 +270,13 @@ pub fn export_logs(dest_path: String, db: State<'_, AppDatabase>) -> Result<usiz
     let mut out = String::new();
     for l in &logs {
         let sid = l.session_id.as_deref().unwrap_or("-");
-        out.push_str(&format!("[{}] [{}] [{}] {}\n", l.timestamp, sid, l.level.to_uppercase(), l.message));
+        out.push_str(&format!(
+            "[{}] [{}] [{}] {}\n",
+            l.timestamp,
+            sid,
+            l.level.to_uppercase(),
+            l.message
+        ));
     }
     std::fs::write(&dest_path, out).map_err(|e| format!("Gagal menyimpan file log: {}", e))?;
     Ok(logs.len())
@@ -289,23 +288,19 @@ pub fn clear_logs(db: State<'_, AppDatabase>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_folder_in_explorer(
-    path: String,
-    _app: AppHandle,
-) -> Result<(), String> {
+pub fn open_folder_in_explorer(path: String, _app: AppHandle) -> Result<(), String> {
     let clean = path.trim();
     if clean.is_empty() {
         return Err("Path folder kosong.".into());
     }
-    let p = Path::new(clean);
-    if !p.exists() {
+    if !Path::new(clean).exists() {
         return Err(format!("Folder tidak ditemukan di harddisk: {}", clean));
     }
-
     #[cfg(target_os = "windows")]
     {
-        use std::process::Command;
-        let _ = Command::new("explorer.exe").arg(clean).spawn();
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(clean)
+            .spawn();
         Ok(())
     }
     #[cfg(not(target_os = "windows"))]
@@ -316,20 +311,17 @@ pub fn open_folder_in_explorer(
             .map_err(|e| e.to_string())
     }
 }
+
 #[tauri::command]
-pub fn get_app_info(
-    app: AppHandle,
-    db: State<'_, AppDatabase>,
-) -> Result<AppInfo, String> {
+pub fn get_app_info(app: AppHandle, db: State<'_, AppDatabase>) -> Result<AppInfo, String> {
     let app_dir = app
         .path()
         .app_data_dir()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
-
     Ok(AppInfo {
-        name: "ADB Phone Backup Pro".into(),
-        version: "2.0.0".into(),
+        name: "ADB Phone Backup".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         identifier: "com.wildannazhif.adbphonebackup".into(),
         app_data_dir: app_dir,
         db_path: db.get_db_path().to_string_lossy().to_string(),
