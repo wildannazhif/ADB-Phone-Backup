@@ -1,40 +1,32 @@
 import { cn } from "@/lib/utils";
 
-interface SwitchProps {
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
+export interface SwitchProps {
+  checked?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
   disabled?: boolean;
-  id?: string;
+  className?: string;
   "aria-label"?: string;
 }
 
-export function Switch({
-  checked,
-  onCheckedChange,
-  disabled = false,
-  id,
-  "aria-label": ariaLabel,
-}: SwitchProps) {
+export function Switch({ checked, onCheckedChange, disabled, className, ...props }: SwitchProps) {
   return (
     <button
       type="button"
       role="switch"
-      id={id}
-      aria-checked={checked}
-      aria-label={ariaLabel}
+      aria-checked={!!checked}
       disabled={disabled}
-      onClick={() => onCheckedChange(!checked)}
+      onClick={() => onCheckedChange?.(!checked)}
       className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40 disabled:cursor-not-allowed disabled:opacity-50",
-        checked
-          ? "border-sky-500/60 bg-sky-600"
-          : "border-[var(--border-strong)] bg-slate-300 dark:bg-slate-800"
+        "relative h-[27px] w-[47px] shrink-0 cursor-pointer rounded-full shadow-[inset_0_1px_3px_rgba(0,0,0,0.25)] transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-45",
+        checked ? "accent-gradient" : "bg-[var(--track)]",
+        className
       )}
+      {...props}
     >
       <span
         className={cn(
-          "pointer-events-none block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-150",
-          checked ? "translate-x-4" : "translate-x-0.5"
+          "absolute top-[3px] h-[21px] w-[21px] rounded-full bg-white shadow-[0_2px_7px_rgba(0,0,0,0.35)] transition-all duration-200",
+          checked ? "left-[23px]" : "left-[3px]"
         )}
       />
     </button>

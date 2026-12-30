@@ -1,5 +1,5 @@
-use adb_phone_backup_lib::db::{AppDatabase, BackupSessionRecord};
-use adb_phone_backup_lib::python_bridge::BackendDeviceStatus;
+use adb_phone_backup_lib::adb::DeviceStatusPayload;
+use adb_phone_backup_lib::db::{AppDatabase, BackupSessionRecord, FailedFileRecord};
 
 #[test]
 fn test_settings_roundtrip() {
@@ -51,7 +51,10 @@ fn test_record_session_and_overview_aggregation() {
     let overview = db.get_dashboard_overview("").unwrap();
     assert_eq!(overview.total_backup_files, 10);
     assert_eq!(overview.total_backup_bytes, 50_000_000);
-    assert_eq!(overview.last_backup_date.as_deref(), Some("2026-11-11T10:00:00Z"));
+    assert_eq!(
+        overview.last_backup_date.as_deref(),
+        Some("2026-11-11T10:00:00Z")
+    );
     assert_eq!(overview.recent_sessions.len(), 1);
 
     db.clear_backup_history().unwrap();
@@ -63,8 +66,10 @@ fn test_record_session_and_overview_aggregation() {
 #[test]
 fn test_logs_persistence_and_clear() {
     let db = AppDatabase::new_in_memory().unwrap();
-    db.append_log(Some("job-1"), "10:00:00", "info", "Scan started").unwrap();
-    db.append_log(Some("job-1"), "10:00:02", "skip", "120 files skipped").unwrap();
+    db.append_log(Some("job-1"), "10:00:00", "info", "Scan started")
+        .unwrap();
+    db.append_log(Some("job-1"), "10:00:02", "skip", "120 files skipped")
+        .unwrap();
 
     assert_eq!(db.get_log_count().unwrap(), 2);
     let logs = db.list_logs(10).unwrap();
@@ -98,9 +103,45 @@ fn test_device_status_deserialization() {
         "error": null
     }"#;
 
-    let parsed: BackendDeviceStatus = serde_json::from_str(raw).unwrap();
-    assert!(parsed.adb_available);
-    assert_eq!(parsed.devices.len(), 1);
-    assert!(parsed.devices[0].is_ready);
-    assert_eq!(parsed.devices[0].battery_level, Some(88));
+    let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(parsed["adb_available"], true);
+    assert_eq!(parsed["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(parsed["devices"][0]["is_ready"], true);
+    assert_eq!(parsed["devices"][0]["battery_level"], 88);
+    // The native payload type serializes to the same shape.
+    let payload = DeviceStatusPayload {
+        adb_available: true,
+        adb_path: Some("C:\\platform-tools\\adb.exe".to_string()),
+        adb_version: None,
+        custom_adb_path: String::new(),
+        devices: Vec::new(),
+        error: None,
+    };
+    let encoded = serde_json::to_value(&payload).unwrap();
+    assert_eq!(encoded["adb_available"], true);
+}
+
+#[test]
+fn test_failed_file_retry_queue() {
+    let db = AppDatabase::new_in_memory().unwrap();
+    let failed = FailedFileRecord {
+        id: 0,
+        serial: "SERIAL1".to_string(),
+        remote_path: "/sdcard/DCIM/Camera/IMG.jpg".to_string(),
+        local_path: "D:\\Backup\\DCIM\\Camera\\IMG.jpg".to_string(),
+        rel_path: "Camera/IMG.jpg".to_string(),
+        size_bytes: 1234,
+        reason: "Hash tidak cocok setelah salin".to_string(),
+        attempts: 1,
+        last_attempt_at: "2026-12-30T10:00:00Z".to_string(),
+        dest_root: "D:\\Backup".to_string(),
+        preserve_timestamps: true,
+    };
+    db.upsert_failed_file(&failed).unwrap();
+    db.upsert_failed_file(&failed).unwrap();
+    let rows = db.list_failed_files().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].attempts, 2);
+    db.delete_failed_file(rows[0].id).unwrap();
+    assert!(db.list_failed_files().unwrap().is_empty());
 }

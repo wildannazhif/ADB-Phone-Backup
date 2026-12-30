@@ -9,6 +9,14 @@ import {
 import { cn } from "@/lib/utils";
 import type { BackendStateSnapshot, NavPage } from "@/types/backend";
 
+const NAV: Array<{ id: NavPage; label: string; icon: typeof LayoutDashboard }> = [
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "backup", label: "Backup", icon: HardDriveDownload },
+  { id: "browser", label: "File Browser", icon: FolderSearch },
+  { id: "history", label: "Riwayat", icon: History },
+  { id: "settings", label: "Pengaturan", icon: Settings },
+];
+
 interface SidebarProps {
   activePage: NavPage;
   onNavigate: (page: NavPage) => void;
@@ -17,107 +25,66 @@ interface SidebarProps {
   version: string;
 }
 
-const NAV_ITEMS: Array<{
-  id: NavPage;
-  label: string;
-  icon: typeof LayoutDashboard;
-}> = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "backup", label: "Backup", icon: HardDriveDownload },
-  { id: "browser", label: "File Browser", icon: FolderSearch },
-  { id: "history", label: "Backup History", icon: History },
-  { id: "settings", label: "Settings", icon: Settings },
-];
-
-export function Sidebar({
-  activePage,
-  onNavigate,
-  backendState,
-  isBackingUp,
-  version,
-}: SidebarProps) {
-  const isHealthy = backendState.state === "ready" && backendState.adb_available;
-  const isCrashed = backendState.state === "crashed" || backendState.state === "stopped";
-
+export function Sidebar({ activePage, onNavigate, backendState, isBackingUp, version }: SidebarProps) {
+  const readyCount = backendState.devices.filter((d) => d.is_ready).length;
   return (
-    <aside className="flex h-full w-56 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
-      {/* Brand header */}
-      <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-4">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-500/12 text-sky-500 dark:text-sky-400">
-          <Smartphone className="h-4 w-4" />
+    <aside className="glass flex w-[216px] shrink-0 flex-col px-3 py-[18px]">
+      <div className="flex items-center gap-[11px] px-2 pb-[18px]">
+        <div className="accent-gradient grid h-[38px] w-[38px] shrink-0 place-items-center rounded-xl text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--accent)_45%,transparent),inset_0_1px_0_rgba(255,255,255,0.55)]">
+          <Smartphone className="h-5 w-5" />
         </div>
         <div className="min-w-0">
-          <div className="truncate text-xs font-semibold tracking-tight text-[var(--text-primary)]">
+          <div className="whitespace-nowrap text-[13.5px] font-bold tracking-[-0.01em]">
             ADB Phone Backup
           </div>
-          <div className="text-[10px] font-medium text-[var(--text-muted)]">
-            Smart Auto-Skip Engine
-          </div>
+          <div className="text-[11px] text-[var(--text-secondary)]">Smart Auto-Skip</div>
         </div>
       </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 space-y-1 p-2.5">
-        {NAV_ITEMS.map((item) => {
+      <nav className="flex flex-col gap-[3px]">
+        {NAV.map((item) => {
           const Icon = item.icon;
           const active = activePage === item.id;
           return (
             <button
               key={item.id}
-              type="button"
               onClick={() => onNavigate(item.id)}
               className={cn(
-                "flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-150 cursor-pointer",
+                "flex cursor-pointer items-center gap-[11px] rounded-[13px] px-3 py-2.5 text-left text-[13.5px] transition-all",
                 active
-                  ? "bg-sky-500/12 text-sky-600 dark:text-sky-400 border border-sky-500/20"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] border border-transparent"
+                  ? "bg-[linear-gradient(135deg,color-mix(in_srgb,var(--accent)_26%,transparent),color-mix(in_srgb,var(--accent-2)_16%,transparent))] font-semibold text-[var(--text-primary)] shadow-[inset_0_1px_0_var(--specular),inset_0_0_0_1px_var(--border-strong)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               )}
             >
-              <span className="flex items-center gap-2.5">
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </span>
+              <Icon className="h-[18px] w-[18px] shrink-0" />
+              <span>{item.label}</span>
               {item.id === "backup" && isBackingUp && (
-                <span className="h-2 w-2 rounded-full bg-sky-500 animate-pulse" />
+                <span className="ml-auto h-2 w-2 animate-pulse rounded-full bg-[var(--accent)]" />
               )}
             </button>
           );
         })}
       </nav>
 
-      {/* Footer status & version */}
-      <div className="border-t border-[var(--border-subtle)] p-3 space-y-2">
-        <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={cn(
-                "h-2 w-2 shrink-0 rounded-full",
-                isCrashed
-                  ? "bg-rose-500"
-                  : isHealthy
-                  ? "bg-emerald-500"
-                  : "bg-amber-500"
-              )}
-            />
-            <span className="truncate text-[11px] font-medium text-[var(--text-secondary)]">
-              {isCrashed
-                ? "Backend Offline"
-                : !backendState.adb_available
-                ? "ADB Missing"
-                : "Engine Ready"}
-            </span>
-          </div>
-          {backendState.pid && (
-            <span className="font-mono text-[10px] text-[var(--text-muted)]">
-              #{backendState.pid}
-            </span>
-          )}
+      <div className="inner-panel mt-auto p-3">
+        <div className="flex items-center gap-2 text-[12.5px] font-semibold">
+          <span
+            className={cn(
+              "h-2 w-2 rounded-full",
+              backendState.adb_available
+                ? "bg-[var(--ok)] shadow-[0_0_0_4px_color-mix(in_srgb,var(--ok)_22%,transparent)]"
+                : "bg-[var(--bad)] shadow-[0_0_0_4px_color-mix(in_srgb,var(--bad)_22%,transparent)]"
+            )}
+          />
+          {backendState.adb_available ? "ADB Terhubung" : "ADB Tidak Ditemukan"}
         </div>
-
-        <div className="flex items-center justify-between px-1 text-[10px] text-[var(--text-muted)]">
-          <span>Windows Desktop</span>
-          <span className="font-mono">v{version}</span>
-        </div>
+        <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+          {backendState.adb_available
+            ? `${readyCount} perangkat terotorisasi`
+            : "Atur path adb.exe di Pengaturan"}
+          <br />
+          Mesin Rust · v{version}
+        </p>
       </div>
     </aside>
   );

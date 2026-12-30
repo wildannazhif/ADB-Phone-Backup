@@ -1,3 +1,0 @@
-"""
-ADB Phone Backup package.
-"""

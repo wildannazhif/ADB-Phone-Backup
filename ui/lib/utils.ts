@@ -11,11 +11,11 @@ export function formatBytes(bytes: number | null | undefined): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
   const value = bytes / Math.pow(1024, i);
-  return `${value >= 100 || i === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[i]}`;
+  return `${(value >= 100 || i === 0 ? value.toFixed(0) : value.toFixed(1)).replace(".", ",")} ${units[i]}`;
 }
 
 export function formatSpeed(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined || bps <= 0) return "Measuring...";
+  if (bps === null || bps === undefined || bps <= 0) return "—";
   return `${formatBytes(bps)}/s`;
 }
 
@@ -32,23 +32,23 @@ export function formatDuration(totalSeconds: number | null | undefined): string 
 }
 
 export function formatEta(seconds: number | null | undefined): string {
-  if (seconds === null || seconds === undefined || seconds < 0) return "Unavailable";
-  if (seconds < 1) return "< 1s";
+  if (seconds === null || seconds === undefined || seconds < 0) return "—";
+  if (seconds < 1) return "<1 dtk";
   const s = Math.round(seconds);
-  if (s < 60) return `~${s}s`;
+  if (s < 60) return `±${s} dtk`;
   const m = Math.floor(s / 60);
   const remS = s % 60;
-  if (m < 60) return `~${m}m ${remS}s`;
+  if (m < 60) return `±${m} mnt ${remS} dtk`;
   const h = Math.floor(m / 60);
   const remM = m % 60;
-  return `~${h}h ${remM}m`;
+  return `±${h} jam ${remM} mnt`;
 }
 
 export function formatTimestamp(iso: string | null | undefined): string {
-  if (!iso) return "Never";
+  if (!iso) return "Belum pernah";
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleString(undefined, {
+  return dt.toLocaleString("id-ID", {
     year: "numeric",
     month: "short",
     day: "2-digit",
@@ -59,5 +59,5 @@ export function formatTimestamp(iso: string | null | undefined): string {
 
 export function formatCount(n: number | null | undefined): string {
   if (n === null || n === undefined) return "0";
-  return n.toLocaleString();
+  return n.toLocaleString("id-ID");
 }

@@ -31,6 +31,23 @@ const DEFAULT_SETTINGS: AppSettings = {
   custom_folders: [],
   max_log_lines: 2000,
   auto_open_destination: false,
+  accent: "sky",
+  glass_enabled: true,
+  glass_blur: 22,
+  glass_alpha: 7,
+  verify_hash: true,
+  versioning: true,
+  parallel_workers: 3,
+  exclude_patterns: [".thumbnails", "*/cache/*", "*.tmp"],
+};
+
+export const ACCENTS: Record<string, { label: string; a: string; b: string }> = {
+  sky: { label: "Biru langit", a: "#38bdf8", b: "#818cf8" },
+  violet: { label: "Ungu", a: "#a78bfa", b: "#f472b6" },
+  emerald: { label: "Zamrud", a: "#34d399", b: "#22d3ee" },
+  orange: { label: "Oranye", a: "#fb923c", b: "#f43f5e" },
+  pink: { label: "Merah muda", a: "#f472b6", b: "#a78bfa" },
+  yellow: { label: "Kuning", a: "#facc15", b: "#fb923c" },
 };
 
 export interface PrescanState {
@@ -55,7 +72,7 @@ export interface AppController {
   setSelectedSerial: React.Dispatch<React.SetStateAction<string>>;
   isRefreshingDevices: boolean;
   refreshDevices: () => Promise<void>;
-  restartPythonBackend: () => Promise<void>;
+  restartBackend: () => Promise<void>;
   destDir: string;
   setDestDir: React.Dispatch<React.SetStateAction<string>>;
   destInfo: DestinationInspectResult | null;
@@ -82,6 +99,12 @@ export interface AppController {
   runPrescan: () => Promise<void>;
   startBackup: () => Promise<void>;
   cancelBackup: () => Promise<void>;
+  isPaused: boolean;
+  togglePause: () => Promise<void>;
+  failedFiles: import("@/types/backend").FailedFileRecord[];
+  refreshFailedFiles: () => Promise<void>;
+  retryFailedFiles: () => Promise<void>;
+  clearFailedFiles: () => Promise<void>;
   addCustomFolderFromBrowser: (remotePath: string) => void;
 }
 
@@ -89,18 +112,15 @@ export function useAppController(): AppController {
   const [activePage, setActivePage] = useState<NavPage>("dashboard");
   const [backendState, setBackendState] = useState<BackendStateSnapshot>({
     state: "starting",
-    pid: null,
-    python_version: null,
-    python_path: null,
-    backend_script: null,
+    engine: "rust",
     adb_available: false,
     adb_path: null,
     adb_version: null,
     custom_adb_path: "",
     devices: [],
     active_job_id: null,
+    paused: false,
     last_error: null,
-    stderr_tail: [],
   });
 
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -135,6 +155,10 @@ export function useAppController(): AppController {
 
   // Live backup execution state
   const [isBackingUp, setIsBackingUp] = useState<boolean>(false);
+  const [isPaused, setIsPaused] = useState<boolean>(false);
+  const [failedFiles, setFailedFiles] = useState<
+    import("@/types/backend").FailedFileRecord[]
+  >([]);
   const [isCancelling, setIsCancelling] = useState<boolean>(false);
   const [backupProgress, setBackupProgress] = useState<BackupProgressEvent | null>(null);
   const [backupCompleted, setBackupCompleted] = useState<BackupCompletedEvent | null>(null);
@@ -154,17 +178,20 @@ export function useAppController(): AppController {
   const autoOpenOnCompleteRef = useRef<boolean>(false);
   autoOpenOnCompleteRef.current = settings.auto_open_destination;
 
-  // Theme application
+  // Theme + accent + liquid-glass application
   useEffect(() => {
     const root = document.documentElement;
-    const apply = (dark: boolean) => {
-      if (dark) {
-        root.classList.add("dark");
-      } else {
-        root.classList.remove("dark");
-      }
-    };
+    const accent = ACCENTS[settings.accent] ?? ACCENTS.sky;
+    root.style.setProperty("--accent", accent.a);
+    root.style.setProperty("--accent-2", accent.b);
+    root.style.setProperty("--glass-blur", `${settings.glass_blur}px`);
+    root.style.setProperty("--glass-alpha", String(settings.glass_alpha / 100));
+    root.classList.toggle("no-glass", !settings.glass_enabled);
 
+    const apply = (dark: boolean) => {
+      root.classList.toggle("dark", dark);
+      root.dataset.theme = dark ? "dark" : "light";
+    };
     if (settings.theme === "dark") {
       apply(true);
       return;
@@ -173,13 +200,12 @@ export function useAppController(): AppController {
       apply(false);
       return;
     }
-
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     apply(mq.matches);
     const handler = (ev: MediaQueryListEvent) => apply(ev.matches);
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);
-  }, [settings.theme]);
+  }, [settings.theme, settings.accent, settings.glass_enabled, settings.glass_blur, settings.glass_alpha]);
 
   const selectedDevice: DeviceInfo | null = useMemo(() => {
     if (!backendState.devices.length) return null;
@@ -195,6 +221,15 @@ export function useAppController(): AppController {
       setOverview(ov);
     } catch {
       // ignore initial race
+    }
+  }, []);
+
+  const refreshFailedFiles = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      setFailedFiles(await api.listFailedFiles());
+    } catch {
+      // queue is best-effort UI state
     }
   }, []);
 
@@ -238,7 +273,8 @@ export function useAppController(): AppController {
 
         if (cancelled) return;
         setBackendState(st);
-        setSettings(cfg);
+        setSettings({ ...DEFAULT_SETTINGS, ...cfg });
+        void refreshFailedFiles();
         setOverview(ov);
         setAppInfo(info);
 
@@ -274,6 +310,7 @@ export function useAppController(): AppController {
         if (snap.state === "crashed") {
           setIsBackingUp(false);
           setIsCancelling(false);
+          setIsPaused(false);
           setPrescan((p) => ({ ...p, running: false }));
         }
       });
@@ -314,6 +351,8 @@ export function useAppController(): AppController {
       const u5 = await api.onEvent<BackupCompletedEvent>("backend://backup_completed", (ev) => {
         setIsBackingUp(false);
         setIsCancelling(false);
+        setIsPaused(false);
+        void refreshFailedFiles();
         setBackupCompleted(ev);
         if (ev.error) {
           setBackupError(ev.error);
@@ -362,7 +401,7 @@ export function useAppController(): AppController {
       cancelled = true;
       for (const fn of unlisteners) fn();
     };
-  }, [refreshOverview]);
+  }, [refreshOverview, refreshFailedFiles]);
 
   const refreshDevices = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -389,7 +428,7 @@ export function useAppController(): AppController {
     }
   }, [selectedSerial]);
 
-  const restartPythonBackend = useCallback(async () => {
+  const restartBackend = useCallback(async () => {
     if (!isTauriRuntime()) return;
     const snap = await api.restartBackend();
     setBackendState(snap);
@@ -433,12 +472,16 @@ export function useAppController(): AppController {
         device_model: selectedDevice.model,
         device_android_version: selectedDevice.android_version,
         targets,
+        verify_hash: settings.verify_hash,
+        versioning: settings.versioning,
+        parallel_workers: settings.parallel_workers,
+        exclude_patterns: settings.exclude_patterns,
       });
     } catch (err) {
       setPrescan((p) => ({ ...p, running: false }));
       setBackupError(String(err));
     }
-  }, [selectedDevice, destDir, autoSubfolder, preserveTimestamps, smartAutoSkip, targets]);
+  }, [selectedDevice, destDir, autoSubfolder, preserveTimestamps, smartAutoSkip, targets, settings]);
 
   const startBackup = useCallback(async () => {
     if (!selectedDevice || !selectedDevice.is_ready || !destDir.trim() || isBackingUp) return;
@@ -459,6 +502,10 @@ export function useAppController(): AppController {
         device_model: selectedDevice.model,
         device_android_version: selectedDevice.android_version,
         targets,
+        verify_hash: settings.verify_hash,
+        versioning: settings.versioning,
+        parallel_workers: settings.parallel_workers,
+        exclude_patterns: settings.exclude_patterns,
       });
     } catch (err) {
       setIsBackingUp(false);
@@ -472,6 +519,7 @@ export function useAppController(): AppController {
     preserveTimestamps,
     smartAutoSkip,
     targets,
+    settings,
   ]);
 
   const cancelBackup = useCallback(async () => {
@@ -484,6 +532,46 @@ export function useAppController(): AppController {
       setIsCancelling(false);
     }
   }, [isBackingUp, isCancelling]);
+
+  const togglePause = useCallback(async () => {
+    if (!isBackingUp) return;
+    try {
+      if (isPaused) {
+        await api.resumeBackup();
+        setIsPaused(false);
+      } else {
+        await api.pauseBackup();
+        setIsPaused(true);
+      }
+    } catch (err) {
+      setBackupError(String(err));
+    }
+  }, [isBackingUp, isPaused]);
+
+  const retryFailedFiles = useCallback(async () => {
+    if (isBackingUp || failedFiles.length === 0) return;
+    setBackupError(null);
+    setBackupCompleted(null);
+    setBackupProgress(null);
+    setIsBackingUp(true);
+    setIsPaused(false);
+    try {
+      await api.retryFailedFiles({
+        serial: selectedDevice?.serial ?? "",
+        verify_hash: settings.verify_hash,
+        versioning: settings.versioning,
+        parallel_workers: settings.parallel_workers,
+      });
+    } catch (err) {
+      setIsBackingUp(false);
+      setBackupError(String(err));
+    }
+  }, [isBackingUp, failedFiles.length, selectedDevice, settings]);
+
+  const clearFailedFiles = useCallback(async () => {
+    await api.clearFailedFiles();
+    setFailedFiles([]);
+  }, []);
 
   const saveSettings = useCallback(async (next: AppSettings) => {
     setSettings(next);
@@ -530,7 +618,7 @@ export function useAppController(): AppController {
     setSelectedSerial,
     isRefreshingDevices,
     refreshDevices,
-    restartPythonBackend,
+    restartBackend,
     destDir,
     setDestDir,
     destInfo,
@@ -557,6 +645,12 @@ export function useAppController(): AppController {
     runPrescan,
     startBackup,
     cancelBackup,
+    isPaused,
+    togglePause,
+    failedFiles,
+    refreshFailedFiles,
+    retryFailedFiles,
+    clearFailedFiles,
     addCustomFolderFromBrowser,
   };
 }

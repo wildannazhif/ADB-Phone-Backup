@@ -1,8 +1,21 @@
-import { Battery, HardDrive, RefreshCw, ShieldAlert, Smartphone } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { RefreshCw } from "lucide-react";
+import { ACCENTS } from "@/hooks/useAppController";
 import { cn } from "@/lib/utils";
-import type { BackendStateSnapshot, DeviceInfo, NavPage } from "@/types/backend";
+import type {
+  AccentName,
+  AppSettings,
+  BackendStateSnapshot,
+  DeviceInfo,
+  NavPage,
+} from "@/types/backend";
+
+const TITLES: Record<NavPage, { title: string; sub: string }> = {
+  dashboard: { title: "Dashboard", sub: "Status perangkat dan ringkasan backup" },
+  backup: { title: "Backup", sub: "Pilih folder sumber, tujuan, lalu mulai" },
+  browser: { title: "File Browser", sub: "Jelajahi folder di HP dan pilih target kustom" },
+  history: { title: "Riwayat", sub: "Sesi backup yang tercatat di PC ini" },
+  settings: { title: "Pengaturan", sub: "Tema, warna aksen, efek kaca, folder & ADB" },
+};
 
 interface TopBarProps {
   activePage: NavPage;
@@ -12,30 +25,9 @@ interface TopBarProps {
   onSelectSerial: (serial: string) => void;
   onRefreshDevices: () => void;
   isRefreshing: boolean;
+  settings: AppSettings;
+  onSaveSettings: (next: AppSettings) => void;
 }
-
-const PAGE_TITLES: Record<NavPage, { title: string; subtitle: string }> = {
-  dashboard: {
-    title: "Dashboard",
-    subtitle: "Device connection, backup overview, and recent activity",
-  },
-  backup: {
-    title: "Backup",
-    subtitle: "Configure Android source folders, Auto-Skip options, and live transfer",
-  },
-  browser: {
-    title: "Android File Browser",
-    subtitle: "Inspect directories on your device and select custom backup targets",
-  },
-  history: {
-    title: "Backup History",
-    subtitle: "Verified backup session logs stored locally on this PC",
-  },
-  settings: {
-    title: "Settings",
-    subtitle: "Appearance, ADB executable path, default folders, and log management",
-  },
-};
 
 export function TopBar({
   activePage,
@@ -45,94 +37,98 @@ export function TopBar({
   onSelectSerial,
   onRefreshDevices,
   isRefreshing,
+  settings,
+  onSaveSettings,
 }: TopBarProps) {
-  const meta = PAGE_TITLES[activePage];
-  const devices = backendState.devices;
-
+  const { title, sub } = TITLES[activePage];
+  const dark = settings.theme === "dark";
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-card)]/60 px-6">
+    <header className="glass flex shrink-0 items-center gap-3.5 px-[18px] py-3">
       <div className="min-w-0">
-        <h1 className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
-          {meta.title}
-        </h1>
-        <p className="truncate text-[11px] text-[var(--text-secondary)]">
-          {meta.subtitle}
-        </p>
+        <h1 className="text-[17px] font-bold tracking-[-0.015em]">{title}</h1>
+        <div className="truncate text-xs text-[var(--text-secondary)]">{sub}</div>
       </div>
 
-      {/* Right device status strip */}
-      <div className="flex items-center gap-2.5">
-        {!backendState.adb_available ? (
-          <Badge variant="destructive" className="py-1">
-            <ShieldAlert className="h-3 w-3" />
-            <span>ADB Missing</span>
-          </Badge>
-        ) : devices.length === 0 ? (
-          <Badge variant="secondary" className="py-1">
-            <Smartphone className="h-3 w-3 text-[var(--text-muted)]" />
-            <span>No USB Device</span>
-          </Badge>
+      <div className="ml-auto flex items-center gap-2.5">
+        {backendState.devices.length > 1 ? (
+          <select
+            value={selectedSerial}
+            onChange={(e) => onSelectSerial(e.target.value)}
+            className="h-9 cursor-pointer rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-[12.5px] font-semibold outline-none"
+            aria-label="Pilih perangkat"
+          >
+            {backendState.devices.map((d) => (
+              <option key={d.serial} value={d.serial}>
+                {d.display_name}
+              </option>
+            ))}
+          </select>
         ) : (
-          <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1">
+          <div className="flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-[7px] text-[12.5px] font-semibold">
             <span
               className={cn(
                 "h-2 w-2 rounded-full",
-                selectedDevice?.is_ready
-                  ? "bg-emerald-500"
-                  : selectedDevice?.status === "unauthorized"
-                  ? "bg-amber-500"
-                  : "bg-rose-500"
+                selectedDevice?.is_ready ? "bg-[var(--ok)]" : "bg-[var(--warn)]"
               )}
             />
-
-            {devices.length > 1 ? (
-              <select
-                value={selectedSerial}
-                onChange={(e) => onSelectSerial(e.target.value)}
-                aria-label="Select connected Android device"
-                className="bg-transparent text-xs font-medium text-[var(--text-primary)] outline-none cursor-pointer"
-              >
-                {devices.map((d) => (
-                  <option key={d.serial} value={d.serial} className="bg-[var(--bg-card)]">
-                    {d.display_name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="max-w-52 truncate text-xs font-medium text-[var(--text-primary)]">
-                {selectedDevice?.display_name}
-              </span>
-            )}
-
-            {selectedDevice?.is_ready && (
-              <div className="hidden items-center gap-2 border-l border-[var(--border-subtle)] pl-2 text-[11px] text-[var(--text-secondary)] md:flex">
-                {selectedDevice.battery_level !== null && (
-                  <span className="inline-flex items-center gap-1">
-                    <Battery className="h-3 w-3 text-emerald-500" />
-                    {selectedDevice.battery_level}%
-                  </span>
-                )}
-                {selectedDevice.storage_free && (
-                  <span className="inline-flex items-center gap-1">
-                    <HardDrive className="h-3 w-3 text-sky-500" />
-                    {selectedDevice.storage_free} free
-                  </span>
-                )}
-              </div>
-            )}
+            {selectedDevice ? selectedDevice.model : "Belum ada HP"}
           </div>
         )}
 
-        <Button
-          variant="outline"
-          size="sm"
+        <button
           onClick={onRefreshDevices}
-          disabled={isRefreshing || backendState.state !== "ready"}
-          title="Refresh connected ADB devices"
+          disabled={isRefreshing}
+          title="Pindai ulang perangkat"
+          className="grid h-9 w-9 cursor-pointer place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-all hover:text-[var(--text-primary)] disabled:opacity-50"
         >
-          <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
-          <span>Refresh</span>
-        </Button>
+          <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+        </button>
+
+        <div
+          className="flex items-center gap-[7px] rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-[11px] py-[7px]"
+          title="Warna aksen"
+        >
+          {(Object.entries(ACCENTS) as Array<[AccentName, { label: string; a: string; b: string }]>).map(
+            ([name, accent]) => (
+              <button
+                key={name}
+                title={accent.label}
+                aria-label={`Aksen ${accent.label}`}
+                onClick={() => onSaveSettings({ ...settings, accent: name })}
+                className={cn(
+                  "h-[18px] w-[18px] cursor-pointer rounded-full shadow-[inset_0_1px_2px_rgba(255,255,255,0.6),0_2px_6px_rgba(0,0,0,0.25)] transition-transform hover:scale-110",
+                  settings.accent === name && "outline-2 outline-offset-2 outline-[var(--text-primary)]"
+                )}
+                style={{ background: `linear-gradient(140deg, ${accent.a}, ${accent.b})` }}
+              />
+            )
+          )}
+        </div>
+
+        <div className="flex gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-[3px]">
+          <button
+            onClick={() => onSaveSettings({ ...settings, theme: "dark" })}
+            className={cn(
+              "cursor-pointer rounded-full px-3.5 py-1.5 text-[12.5px] transition-all",
+              dark
+                ? "bg-[var(--glass-strong)] font-semibold shadow-[inset_0_1px_0_var(--specular),0_2px_8px_rgba(0,0,0,0.18)]"
+                : "text-[var(--text-secondary)]"
+            )}
+          >
+            Gelap
+          </button>
+          <button
+            onClick={() => onSaveSettings({ ...settings, theme: "light" })}
+            className={cn(
+              "cursor-pointer rounded-full px-3.5 py-1.5 text-[12.5px] transition-all",
+              !dark && settings.theme === "light"
+                ? "bg-[var(--glass-strong)] font-semibold shadow-[inset_0_1px_0_var(--specular),0_2px_8px_rgba(0,0,0,0.18)]"
+                : "text-[var(--text-secondary)]"
+            )}
+          >
+            Terang
+          </button>
+        </div>
       </div>
     </header>
   );

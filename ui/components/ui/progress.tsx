@@ -1,12 +1,13 @@
 import { cn } from "@/lib/utils";
 
-interface ProgressProps {
+export function Progress({
+  value,
+  className,
+}: {
   value: number;
   className?: string;
   indicatorClassName?: string;
-}
-
-export function Progress({ value, className, indicatorClassName }: ProgressProps) {
+}) {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
   return (
     <div
@@ -15,15 +16,12 @@ export function Progress({ value, className, indicatorClassName }: ProgressProps
       aria-valuemax={100}
       aria-valuenow={Math.round(clamped)}
       className={cn(
-        "relative h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800/90",
+        "relative h-2 w-full overflow-hidden rounded-full bg-[var(--track)]",
         className
       )}
     >
       <div
-        className={cn(
-          "h-full rounded-full bg-sky-500 transition-[width] duration-200 ease-out",
-          indicatorClassName
-        )}
+        className="accent-gradient h-full rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] transition-[width] duration-200 ease-out"
         style={{ width: `${clamped}%` }}
       />
     </div>

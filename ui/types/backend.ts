@@ -26,18 +26,15 @@ export interface DeviceStatusPayload {
 
 export interface BackendStateSnapshot {
   state: "starting" | "ready" | "crashed" | "stopped";
-  pid: number | null;
-  python_version: string | null;
-  python_path: string | null;
-  backend_script: string | null;
+  engine: string;
   adb_available: boolean;
   adb_path: string | null;
   adb_version: string | null;
   custom_adb_path: string;
   devices: DeviceInfo[];
   active_job_id: string | null;
+  paused: boolean;
   last_error: string | null;
-  stderr_tail: string[];
 }
 
 export interface AppSettings {
@@ -54,6 +51,30 @@ export interface AppSettings {
   custom_folders: string[];
   max_log_lines: number;
   auto_open_destination: boolean;
+  accent: AccentName;
+  glass_enabled: boolean;
+  glass_blur: number;
+  glass_alpha: number;
+  verify_hash: boolean;
+  versioning: boolean;
+  parallel_workers: number;
+  exclude_patterns: string[];
+}
+
+export type AccentName = "sky" | "violet" | "emerald" | "orange" | "pink" | "yellow";
+
+export interface FailedFileRecord {
+  id: number;
+  serial: string;
+  remote_path: string;
+  local_path: string;
+  rel_path: string;
+  size_bytes: number;
+  reason: string;
+  attempts: number;
+  last_attempt_at: string;
+  dest_root: string;
+  preserve_timestamps: boolean;
 }
 
 export interface BackupTargetsConfig {
@@ -80,7 +101,7 @@ export interface DestinationInspectResult {
 
 export interface BackupProgressEvent {
   job_id: string;
-  phase: "scanning" | "transferring" | "target_done" | "completed" | "cancelled";
+  phase: "scanning" | "transferring" | "paused" | "target_done" | "completed" | "cancelled";
   target_index: number;
   total_targets: number;
   target_label: string;
@@ -98,6 +119,7 @@ export interface BackupProgressEvent {
   speed_bps: number | null;
   eta_seconds: number | null;
   elapsed_seconds: number;
+  paused: boolean;
 }
 
 export interface BackupLogEvent {
@@ -139,6 +161,8 @@ export interface PrescanTargetItem {
   on_phone: number;
   already_on_disk: number;
   new_files: number;
+  changed_files: number;
+  excluded_files: number;
   new_bytes: number;
 }
 
@@ -150,7 +174,12 @@ export interface PrescanCompletedEvent {
   total_on_phone: number;
   total_already_on_disk: number;
   total_new: number;
+  total_changed: number;
+  total_excluded: number;
   total_new_bytes: number;
+  eta_seconds: number | null;
+  free_bytes: number | null;
+  enough_space: boolean;
   error: string | null;
 }
 
