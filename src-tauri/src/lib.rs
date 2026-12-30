@@ -1,12 +1,13 @@
+pub mod adb;
 mod commands;
 pub mod db;
-pub mod python_bridge;
+pub mod engine;
 
-use std::sync::Arc;
-use tauri::{Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent};
 
+use adb::Adb;
 use db::AppDatabase;
-use python_bridge::PythonSidecarManager;
+use engine::Engine;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -21,16 +22,27 @@ pub fn run() {
 
             let db_path = app_data.join("adb_backup.sqlite");
             let db = AppDatabase::new(&db_path).expect("Failed to initialize SQLite database");
+            let custom_adb_path = db
+                .get_settings()
+                .map(|s| s.custom_adb_path)
+                .unwrap_or_default();
 
-            let bridge = PythonSidecarManager::new(app.handle().clone(), db.clone());
+            let adb = Adb::new(custom_adb_path);
+            if let Ok(resource_dir) = app.path().resource_dir() {
+                adb.set_resource_dir(resource_dir);
+            }
+
+            let engine = Engine::new(adb.clone(), db.clone());
+            engine.set_app(app.handle().clone());
 
             app.manage(db);
-            app.manage(bridge.clone());
+            app.manage(engine);
 
-            // Spawn managed Python backend child process
-            if let Err(err) = bridge.start() {
-                eprintln!("[Tauri Setup] Warning starting Python backend: {}", err);
-            }
+            // Event-driven device tracking (adb track-devices), native.
+            let handle = app.handle().clone();
+            adb.spawn_tracker(move |payload| {
+                let _ = handle.emit("backend://device_status", &payload);
+            });
 
             Ok(())
         })
@@ -45,7 +57,12 @@ pub fn run() {
             commands::inspect_destination,
             commands::prescan_backup,
             commands::start_backup,
+            commands::pause_backup,
+            commands::resume_backup,
             commands::cancel_backup,
+            commands::list_failed_files,
+            commands::retry_failed_files,
+            commands::clear_failed_files,
             commands::get_settings,
             commands::update_settings,
             commands::get_dashboard_overview,
@@ -64,8 +81,9 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            if let Some(bridge) = app_handle.try_state::<Arc<PythonSidecarManager>>() {
-                bridge.shutdown();
+            if let Some(engine) = app_handle.try_state::<Engine>() {
+                engine.cancel();
+                engine.adb().kill_tracker();
             }
         }
     });
