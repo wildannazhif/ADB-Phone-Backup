@@ -1,207 +1,133 @@
-# 📱 ADB Phone Backup Pro — Modern Desktop Edition
+# 📱 ADB Phone Backup — Rust Native + Liquid Glass
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?style=flat&logo=windows)](https://github.com/wildannazhif/ADB-Phone-Backup)
-[![Framework](https://img.shields.io/badge/Framework-Tauri%202-24C8DB?style=flat&logo=tauri)](https://v2.tauri.app/)
-[![Frontend](https://img.shields.io/badge/Frontend-React%2019%20%7C%20TypeScript%20%7C%20Tailwind%20CSS-38BDF8?style=flat&logo=react)](https://react.dev/)
-[![Core Engine](https://img.shields.io/badge/Core%20Engine-Python%203%20AdbManager-3776AB?style=flat&logo=python)](https://python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+Aplikasi desktop Windows untuk backup file HP Android ke harddisk lewat ADB,
+dengan **Smart Auto-Skip**: file yang relative path dan ukurannya sudah identik
+di tujuan dilewati otomatis (termasuk file 0 byte seperti `.nomedia`), jadi
+backup berikutnya hanya menyalin file baru dan yang berubah.
 
-Aplikasi desktop Windows modern, ultra-ringan, dan berkinerja tinggi untuk mencadangkan foto, video, dokumen, dan media WhatsApp dari ponsel Android langsung ke PC atau Harddisk eksternal via USB ADB.
-
-Antarmuka desktop dibangun menggunakan **Tauri 2 + Rust + React + TypeScript + Tailwind CSS**, sementara **seluruh mesin dan logika backup Python asli (`AdbManager`) dipertahankan 100% tanpa mengubah algoritma sinkronisasi.**
-
----
+Sejak v2.1.0 mesin backup-nya **100% Rust native** — Python sidecar dan
+PyInstaller sudah dihapus. UI-nya memakai liquid glass dengan tema
+gelap/terang/ikuti sistem dan 6 warna aksen.
 
 ## 💾 Unduh & Jalankan di Windows (Siap Pakai)
 
-Aplikasi telah dikompilasi menjadi biner `.exe` mandiri sehingga **langsung siap dijalankan di Windows 10 & 11 tanpa perlu memasang Python, Node.js, atau compiler Rust**:
+Ambil dari [Releases](https://github.com/wildannazhif/ADB-Phone-Backup/releases)
+atau folder `dist/`:
 
-| File Binary | Tipe | Deskripsi & Keunggulan |
-| :--- | :---: | :--- |
-| **[`ADB-Phone-Backup-Setup.exe`](https://github.com/wildannazhif/ADB-Phone-Backup/releases)** | **Installer (Disarankan)** | Aplikasi desktop modern (Tauri 2 + React + Tailwind). Dilengkapi installer NSIS, shortcut Desktop & Start Menu, runtime Python embeddable mandiri, dan biner ADB. |
-| **[`ADB-Phone-Backup.exe`](./dist/ADB-Phone-Backup.exe)** | **Portable Single-File** | Versi mandiri satu file tanpa instalasi (PyInstaller). Tinggal klik dua kali langsung berjalan. |
+1. **`ADB-Phone-Backup-Setup.exe`** (disarankan) — installer resmi, sudah
+   membawa `adb.exe` (platform-tools). Tidak perlu instal Python/Node.js.
+2. **`ADB-Phone-Backup.exe`** — versi portable tanpa instalasi. Tidak membawa
+   `adb.exe`, jadi gunakan ADB dari `C:\platform-tools` atau atur path-nya di
+   Pengaturan → Biner ADB.
 
-> 💡 **Unduh Langsung**: File executable dapat diunduh dari folder [`dist/`](./dist) atau melalui tab **[GitHub Releases](https://github.com/wildannazhif/ADB-Phone-Backup/releases)**.
+Syarat di HP: aktifkan **USB debugging** (Opsi Pengembang), colok kabel USB,
+setujui prompt otorisasi di HP.
 
----
+## ⚡ Fitur
 
-## 🏗️ Arsitektur Sistem
+- **Smart Auto-Skip** — pencocokan relative path + ukuran file persis;
+  struktur folder tujuan lama (DCIM/Camera, Documents/Dokumen, WhatsApp
+  flat/nested) terdeteksi otomatis agar backup lama tetap ter-skip.
+- **Target siap pakai** — DCIM, Pictures, WhatsApp (Images/Video/Documents
+  saja), Dokumen, plus folder kustom dari File Browser HP.
+- **Verifikasi hash + retry** — SHA-256 file di HP dicocokkan dengan hasil
+  salin di PC. File gagal (hash beda, koneksi putus) masuk antrean retry
+  persisten di SQLite dan bisa di-retry saja tanpa mengulang semua. Pull
+  ditulis ke file `.part` dulu dan hanya dipindah setelah utuh & terverifikasi.
+- **Versioning** — file yang berubah di HP tidak menimpa versi lama begitu
+  saja; versi sebelumnya diarsipkan ke `_versi/<tanggal>/…`.
+- **Jeda/lanjut + pull paralel** — pause berhenti mengambil file baru (file
+  berjalan diselesaikan), 1–4 worker pull bersamaan.
+- **Pre-scan informatif + filter** — per kategori: file baru, berubah,
+  dilewati, dikecualikan, ukuran, estimasi waktu, dan cek ruang tujuan.
+  Pola exclude bisa diatur (default `.thumbnails`, `*/cache/*`, `*.tmp`).
+  Hasil pre-scan dipakai ulang saat backup dimulai.
+- **Liquid glass UI** — tema gelap/terang/ikuti sistem, 6 warna aksen,
+  efek kaca bisa dimatikan (panel solid), intensitas blur dan transparansi
+  bisa diatur. Semua tersimpan persisten.
+- **Deteksi perangkat event-driven** via `adb track-devices` (tanpa polling),
+  riwayat sesi + log tersimpan di SQLite lokal.
+
+## 🏗️ Arsitektur
 
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        REACT FRONTEND (Vite + TS)                      │
-│   Dashboard · Backup · File Browser · Backup History · Settings Pages  │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Tauri Commands & Events
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                        RUST APPLICATION LAYER                          │
-│   Process Lifecycle · Window Mgmt · SQLite DB · Stdio NDJSON Router    │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Managed stdin/stdout JSON-RPC
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                        PYTHON BACKEND WORKER                           │
-│   src/ipc_worker.py · adb track-devices · Telemetry & Log Dispatch     │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ AdbManager (Preserved Core)
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                        ADB EXECUTABLE & DAEMON                         │
-│   find -printf fast scan · smart_sync Auto-Skip · adb pull -a          │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ USB Debugging Cable
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                        ANDROID MOBILE DEVICE                           │
-│   /sdcard/DCIM · Documents · Pictures · WhatsApp Media · Custom Folders│
-└────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────┐
+│ React 19 + TypeScript + Tailwind CSS (ui/)             │
+│ Dashboard · Backup · File Browser · Riwayat · Pengaturan│
+└──────────────────────┬─────────────────────────────────┘
+                       │ Tauri commands + events (backend://*)
+┌──────────────────────┴─────────────────────────────────┐
+│ Rust (src-tauri/src/)                                  │
+│  adb.rs     — find/run adb, devices, browse, scan,     │
+│               track-devices, WhatsApp resolver         │
+│  engine.rs  — plan/pre-scan, smart-sync, worker pool,  │
+│               hash verify, versioning, retry queue     │
+│  db.rs      — SQLite: settings, sesi, log, file gagal  │
+│  commands.rs— jembatan Tauri command                   │
+└──────────────────────┬─────────────────────────────────┘
+                       │ subprocess
+                  adb.exe (platform-tools, dibundle)
 ```
 
----
+`adb.exe` tetap dibundle karena itu biner resmi Android; Rust menggantikan
+Python, bukan ADB.
 
-## ⚡ Fitur Utama & Keunggulan
+## 📁 Struktur Direktori
 
-### 1. Mesin Backup Python Terpercaya (Preserved 100%)
-- 🔄 **Smart Auto-Skip Presisi**: Membandingkan **relative path dan ukuran file identik secara eksak** sebelum menyalin. File yang sudah lengkap di harddisk langsung dilewati (0 detik).
-- 📁 **Dukungan Penuh `.nomedia`**: File `.nomedia` tetap dicadangkan dan dicocokkan sesuai subfoldernya masing-masing tanpa konflik.
-- 🕒 **Preserve Timestamps (`adb pull -a`)**: Tanggal asli pemotretan foto dan video kamera tetap utuh sesuai waktu aslinya.
-- 💬 **Target WhatsApp Media Bersih**: Khusus mengambil *WhatsApp Images*, *WhatsApp Video*, dan *WhatsApp Documents*, otomatis mengabaikan audio/voice notes/stiker sampah.
-- 🔍 **Pre-Scan Status Cek File**: Memindai berapa ribu file yang sudah ada di harddisk dan berapa file baru sebelum proses backup dieksekusi.
-
-### 2. Antarmuka Desktop Modern (Tauri 2 + React + Tailwind)
-- 🎨 **Desain Obsidian / Slate Dark-First**: Estetika minimalis terinspirasi Linear & Raycast dengan kartu berdensitas informasi tinggi dan mode gelap/terang.
-- 🚀 **Performa Tinggi & RAM Sangat Rendah**: Menggunakan WebView2 Windows bawaan tanpa overhead Electron, konsumsi memori hemat (< 45 MB).
-- 🔌 **Deteksi Ponsel Event-Driven**: Memanfaatkan protokol streaming `adb track-devices` langsung ke ADB daemon, mendeteksi koneksi/diskoneksi USB secara instan **tanpa polling berulang yang membebani CPU**.
-- 📂 **Android File Browser Interaktif**: Menjelajahi folder ponsel dengan breadcrumb, indikator ukuran file, penanganan direktori tak terakses (*Permission Denied*), paginasi dinamis, dan tombol langsung *"Pilih Folder Ini Untuk Backup"*.
-- 💾 **Gauge Kapasitas Harddisk Real-Time**: Bar visual persentase dan sisa ruang bebas harddisk tujuan.
-- 📊 **Telemetri & Log Langsung**: Indikator file disalin, file dilewati, file gagal, kecepatan transfer terukur (*MB/s*), estimasi waktu sisa (*ETA*), dan konsol log aktivitas real-time.
-- 📜 **Riwayat Backup SQLite Terverifikasi**: Menyimpan catatan riwayat sesi backup secara lokal dan akurat tanpa fabrikasi data.
-
----
-
-## 📁 Struktur Direktori Repository
-
-```text
-ADB-Phone-Backup/
-├── .github/
-│   └── workflows/
-│       └── build.yml               # CI/CD pengujian Python & kompilasi installer Windows
-├── assets/
-│   ├── icon.ico                    # Windows icon multi-resolusi
-│   └── icon.png                    # Ikon aplikasi PNG master
-├── dist/
-│   ├── ADB-Phone-Backup-Setup.exe  # Installer Desktop Modern Tauri 2 (NSIS + Python + ADB)
-│   └── ADB-Phone-Backup.exe        # Binary standalone PyInstaller portable single-file
-├── scripts/
-│   └── prepare_bundle.py           # Skrip staging runtime Python embeddable & ADB platform-tools
-├── src/                            # Mesin Python (Source of Truth)
-│   ├── __init__.py
-│   ├── adb_manager.py              # Engine ADB, fast scanner, auto-skip logic
-│   ├── browser_dialog.py           # Dialog jelajah folder legacy Tkinter
-│   ├── gui.py                      # UI Tkinter legacy (tetap dapat dijalankan)
-│   ├── ipc_worker.py               # Worker stdin/stdout NDJSON IPC untuk Tauri
-│   ├── main.py                     # Entry point package
-│   └── target_resolver.py          # Resolver folder target & subfolder tanggal
-├── src-tauri/                      # Backend Tauri 2 (Rust)
-│   ├── Cargo.toml                  # Dependensi Rust (Tauri 2, SQLite bundled, plugins)
-│   ├── build.rs                    # Skrip build Tauri
-│   ├── tauri.conf.json             # Konfigurasi aplikasi desktop Tauri 2
-│   ├── capabilities/
-│   │   └── default.json            # Desktop permissions & capabilities
-│   ├── icons/                      # Ikon aplikasi desktop multi-ukuran
-│   └── src/
-│       ├── commands.rs             # Tauri command invocations untuk frontend
-│       ├── db.rs                   # Database SQLite lokal (settings, history, logs)
-│       ├── lib.rs                  # Lifecycle app & plugin registration
-│       ├── main.rs                 # Windows entrypoint
-│       └── python_bridge.rs        # Managed child process supervisor & IPC channel
-├── tests/
-│   └── test_backend.py             # Unit & integration test suite Python/IPC
-├── ui/                             # Frontend Desktop (React + TypeScript)
-│   ├── components/                 # Komponen UI (Sidebar, TopBar, shadcn/ui primitives)
-│   ├── hooks/                      # useAppController hook sentral & state management
-│   ├── lib/                        # Tauri API client & format utilities
-│   ├── pages/
-│   │   ├── DashboardPage.tsx       # Status perangkat, ringkasan, quick action, riwayat singkat
-│   │   ├── BackupPage.tsx          # Target folder, opsi Auto-Skip, telemetri, log langsung
-│   │   ├── FileBrowserPage.tsx     # Penjelajah file Android, breadcrumbs, paginasi
-│   │   ├── HistoryPage.tsx         # Riwayat sesi backup SQLite terperinci
-│   │   └── SettingsPage.tsx        # Tema, path ADB kustom, manajemen log, diagnostik
-│   ├── styles/                     # Tailwind CSS v4 styling & color tokens
-│   ├── types/                      # TypeScript definitions untuk IPC & DB
-│   ├── App.tsx                     # Layout utama
-│   └── main.tsx                    # React DOM root
-├── index.html                      # Entry HTML Vite
-├── package.json                    # Dependensi frontend & scripts
-├── tsconfig.json                   # Konfigurasi TypeScript
-├── vite.config.ts                  # Konfigurasi Vite bundler
-├── requirements.txt                # Dependensi Python
-├── build_exe.py                    # Builder PyInstaller legacy
-├── run.py                          # Launcher legacy Tkinter
-└── README.md                       # Dokumentasi
+```
+├── ui/                      # Frontend React
+│   ├── App.tsx
+│   ├── components/          # Sidebar, TopBar, primitives UI
+│   ├── hooks/               # useAppController (state aplikasi)
+│   ├── lib/                 # wrapper Tauri invoke/events, utils
+│   ├── pages/               # Dashboard, Backup, FileBrowser, History, Settings
+│   ├── styles/index.css     # token tema + liquid glass
+│   └── types/backend.ts     # kontrak payload frontend ↔ Rust
+├── src-tauri/
+│   ├── src/                 # adb.rs, engine.rs, db.rs, commands.rs, lib.rs
+│   ├── tests/               # integration tests Rust
+│   └── tauri.conf.json
+├── scripts/prepare-bundle.ps1   # stage adb.exe ke resources bundle
+└── .github/workflows/build.yml  # CI: cargo test + build installer Windows
 ```
 
----
+## 🛠️ Pengembangan Lokal
 
-## 🛠️ Panduan Pengembangan Lokal
+Prasyarat: Node.js 22+, Rust stable, dan (untuk bundle) platform-tools.
 
-### Prasyarat
-1. **Node.js** 20+ & **npm**
-2. **Rust** (stable toolchain)
-3. **Python** 3.10+
-4. **Android Platform Tools (ADB)** (misal di `C:\platform-tools`)
-
-### 1. Menjalankan Frontend & Backend Python dalam Mode Dev
-```bash
-# 1. Masuk ke folder proyek
-cd ADB-Phone-Backup
-
-# 2. Pasang dependensi frontend
-npm install
-
-# 3. Jalankan pengujian Python untuk memastikan backend sehat
-python -m pytest tests/test_backend.py -v
-
-# 4. Jalankan aplikasi desktop dalam mode development
+```powershell
+npm ci
+.\scripts\prepare-bundle.ps1 -PlatformTools C:\platform-tools
 npm run tauri dev
 ```
 
----
+Tes:
 
-## 📦 Membangun Installer Standalone Windows
-
-Aplikasi dapat dikompilasi menjadi installer mandiri (`.exe` NSIS / `.msi`) yang mengemas runtime Python embeddable dan biner ADB sehingga **pengguna akhir tidak perlu memasang Python atau Node.js**.
-
-```bash
-# 1. Siapkan aset dan stage runtime mandiri
-python scripts/prepare_bundle.py --platform-tools C:\platform-tools
-
-# 2. Bangun frontend production
-npm run build
-
-# 3. Kompilasi Tauri installer
-npx tauri build
+```powershell
+cd src-tauri
+cargo test
 ```
 
-Installer mandiri yang siap didistribusikan akan otomatis dihasilkan di folder:
-`src-tauri/target/release/bundle/nsis/`
+Build installer Windows:
 
----
+```powershell
+npm run build
+npx tauri build
+# hasil: src-tauri/target/release/bundle/nsis/*.exe (+ msi)
+# portable: src-tauri/target/release/adb-phone-backup.exe
+```
 
 ## 📱 Panduan Penggunaan Singkat
 
-1. **Aktifkan USB Debugging di HP Android**:
-   - Buka **Pengaturan** > **Tentang Ponsel** > Ketuk **Nomor Bentukan** 7 kali.
-   - Buka **Opsi Pengembang** > Aktifkan **Debugging USB**.
-   - Colokkan kabel USB ke PC dan ketuk **"Izinkan USB Debugging"** pada layar HP.
-2. **Buka Aplikasi ADB Phone Backup**:
-   - Status ponsel akan langsung terdeteksi hijau pada bagian atas.
-3. **Tentukan Folder Harddisk Tujuan**:
-   - Pada halaman **Backup**, pilih folder di harddisk eksternal atau PC Anda.
-4. **Pilih Folder & Mulai Backup**:
-   - Pilih folder (DCIM, Dokumen, Pictures, WhatsApp) atau tambah folder kustom.
-   - Klik **"Cek Status File"** untuk melihat perbandingan file sebelum menyalin.
-   - Klik **"Mulai Backup"**. File yang identik otomatis dilewati secara kilat via **Smart Auto-Skip**!
-
----
+1. Colok HP, setujui USB debugging.
+2. Di halaman **Backup**, pilih folder sumber dan folder tujuan.
+3. (Opsional) klik **Pre-Scan** untuk melihat file baru/berubah dan estimasi.
+4. Klik **Mulai Backup**. Gunakan **Jeda** untuk berhenti sementara,
+   **Batal** untuk menghentikan.
+5. Kalau ada file gagal, panel **File Gagal** muncul — klik **Retry Semua**
+   setelah koneksi stabil.
+6. Versi lama file yang berubah ada di folder `_versi/` di dalam folder tujuan.
 
 ## 📄 Lisensi
 
-Proyek ini dilisensikan di bawah [MIT License](LICENSE) - © 2026 Wildan Nazhif.
+MIT — lihat file lisensi di repository.
