@@ -1,36 +1,28 @@
 import * as React from "react";
-import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
-const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
-  {
-    variants: {
-      variant: {
-        default:
-          "border-sky-500/30 bg-sky-500/12 text-sky-600 dark:text-sky-400",
-        secondary:
-          "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]",
-        success:
-          "border-emerald-500/30 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
-        warning:
-          "border-amber-500/30 bg-amber-500/12 text-amber-600 dark:text-amber-400",
-        destructive:
-          "border-rose-500/30 bg-rose-500/12 text-rose-600 dark:text-rose-400",
-        violet:
-          "border-violet-500/30 bg-violet-500/12 text-violet-600 dark:text-violet-400",
-      },
-    },
-    defaultVariants: {
-      variant: "default",
-    },
-  }
-);
+export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
+  variant?: "default" | "secondary" | "destructive" | "outline" | "success" | "warning";
+}
 
-export interface BadgeProps
-  extends React.HTMLAttributes<HTMLSpanElement>,
-    VariantProps<typeof badgeVariants> {}
-
-export function Badge({ className, variant, ...props }: BadgeProps) {
-  return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
+export function Badge({ className, variant = "secondary", ...props }: BadgeProps) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold",
+        variant === "default" && "accent-gradient text-white",
+        variant === "secondary" &&
+          "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]",
+        variant === "destructive" &&
+          "bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)] border border-[color-mix(in_srgb,var(--bad)_35%,transparent)]",
+        variant === "success" &&
+          "bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] border border-[color-mix(in_srgb,var(--ok)_35%,transparent)]",
+        variant === "warning" &&
+          "bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)] border border-[color-mix(in_srgb,var(--warn)_35%,transparent)]",
+        variant === "outline" && "border border-[var(--border-strong)] text-[var(--text-secondary)]",
+        className
+      )}
+      {...props}
+    />
+  );
 }
