@@ -23,6 +23,10 @@ export interface BackupInvokeRequest {
   device_model: string;
   device_android_version: string;
   targets: BackupRequestPayloadTargets;
+  verify_hash: boolean;
+  versioning: boolean;
+  parallel_workers: number;
+  exclude_patterns: string[];
 }
 
 export interface BackupRequestPayloadTargets {
@@ -63,6 +67,17 @@ export const api = {
   startBackup: (payload: BackupInvokeRequest) =>
     invoke<{ job_id: string; started: boolean }>("start_backup", { payload }),
   cancelBackup: () => invoke<{ cancelled: boolean }>("cancel_backup"),
+  pauseBackup: () => invoke<{ paused: boolean }>("pause_backup"),
+  resumeBackup: () => invoke<{ resumed: boolean }>("resume_backup"),
+  listFailedFiles: () =>
+    invoke<import("@/types/backend").FailedFileRecord[]>("list_failed_files"),
+  retryFailedFiles: (params: {
+    serial: string;
+    verify_hash: boolean;
+    versioning: boolean;
+    parallel_workers: number;
+  }) => invoke<{ job_id: string; started: boolean }>("retry_failed_files", { params }),
+  clearFailedFiles: () => invoke<void>("clear_failed_files"),
   getSettings: () => invoke<AppSettings>("get_settings"),
   updateSettings: (settings: AppSettings) =>
     invoke<AppSettings>("update_settings", { settings }),
