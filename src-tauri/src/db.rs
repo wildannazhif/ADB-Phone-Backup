@@ -1,8 +1,8 @@
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -19,6 +19,47 @@ pub struct AppSettings {
     pub custom_folders: Vec<String>,
     pub max_log_lines: u32,
     pub auto_open_destination: bool,
+    // Liquid-glass UI + new engine options (added in the Rust migration;
+    // serde defaults keep settings saved by older versions readable).
+    #[serde(default = "default_accent")]
+    pub accent: String,
+    #[serde(default = "default_true")]
+    pub glass_enabled: bool,
+    #[serde(default = "default_glass_blur")]
+    pub glass_blur: u32,
+    #[serde(default = "default_glass_alpha")]
+    pub glass_alpha: u32,
+    #[serde(default = "default_true")]
+    pub verify_hash: bool,
+    #[serde(default = "default_true")]
+    pub versioning: bool,
+    #[serde(default = "default_parallel_workers")]
+    pub parallel_workers: u32,
+    #[serde(default = "default_exclude_patterns")]
+    pub exclude_patterns: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_accent() -> String {
+    "sky".to_string()
+}
+fn default_glass_blur() -> u32 {
+    22
+}
+fn default_glass_alpha() -> u32 {
+    7
+}
+fn default_parallel_workers() -> u32 {
+    3
+}
+fn default_exclude_patterns() -> Vec<String> {
+    vec![
+        ".thumbnails".to_string(),
+        "*/cache/*".to_string(),
+        "*.tmp".to_string(),
+    ]
 }
 
 impl Default for AppSettings {
@@ -37,6 +78,14 @@ impl Default for AppSettings {
             custom_folders: Vec::new(),
             max_log_lines: 2000,
             auto_open_destination: false,
+            accent: default_accent(),
+            glass_enabled: true,
+            glass_blur: default_glass_blur(),
+            glass_alpha: default_glass_alpha(),
+            verify_hash: true,
+            versioning: true,
+            parallel_workers: default_parallel_workers(),
+            exclude_patterns: default_exclude_patterns(),
         }
     }
 }
@@ -80,6 +129,21 @@ pub struct LogEntry {
     pub timestamp: String,
     pub level: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailedFileRecord {
+    pub id: i64,
+    pub serial: String,
+    pub remote_path: String,
+    pub local_path: String,
+    pub rel_path: String,
+    pub size_bytes: i64,
+    pub reason: String,
+    pub attempts: i64,
+    pub last_attempt_at: String,
+    pub dest_root: String,
+    pub preserve_timestamps: bool,
 }
 
 #[derive(Clone)]
@@ -159,6 +223,21 @@ impl AppDatabase {
                 message TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS failed_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                serial TEXT NOT NULL,
+                remote_path TEXT NOT NULL,
+                local_path TEXT NOT NULL,
+                rel_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                reason TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 1,
+                last_attempt_at TEXT NOT NULL,
+                dest_root TEXT NOT NULL DEFAULT '',
+                preserve_timestamps INTEGER NOT NULL DEFAULT 1,
+                UNIQUE(serial, remote_path, local_path)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_sessions_started_at ON backup_sessions(started_at DESC);
             CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON app_logs(id DESC);
             ",
@@ -234,7 +313,11 @@ impl AppDatabase {
         Ok(())
     }
 
-    pub fn list_backup_sessions(&self, limit: usize, offset: usize) -> Result<Vec<BackupSessionRecord>> {
+    pub fn list_backup_sessions(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<BackupSessionRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, started_at, finished_at, duration_seconds, device_serial,
@@ -329,7 +412,13 @@ impl AppDatabase {
         Ok(())
     }
 
-    pub fn append_log(&self, session_id: Option<&str>, timestamp: &str, level: &str, message: &str) -> Result<()> {
+    pub fn append_log(
+        &self,
+        session_id: Option<&str>,
+        timestamp: &str,
+        level: &str,
+        message: &str,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO app_logs (session_id, timestamp, level, message) VALUES (?1, ?2, ?3, ?4)",
@@ -367,9 +456,79 @@ impl AppDatabase {
         Ok(())
     }
 
+    pub fn upsert_failed_file(&self, f: &FailedFileRecord) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO failed_files (
+                serial, remote_path, local_path, rel_path, size_bytes, reason,
+                attempts, last_attempt_at, dest_root, preserve_timestamps
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9)
+            ON CONFLICT(serial, remote_path, local_path) DO UPDATE SET
+                rel_path = excluded.rel_path,
+                size_bytes = excluded.size_bytes,
+                reason = excluded.reason,
+                attempts = failed_files.attempts + 1,
+                last_attempt_at = excluded.last_attempt_at,
+                dest_root = excluded.dest_root,
+                preserve_timestamps = excluded.preserve_timestamps",
+            params![
+                f.serial,
+                f.remote_path,
+                f.local_path,
+                f.rel_path,
+                f.size_bytes,
+                f.reason,
+                f.last_attempt_at,
+                f.dest_root,
+                if f.preserve_timestamps { 1 } else { 0 },
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_failed_files(&self) -> Result<Vec<FailedFileRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, serial, remote_path, local_path, rel_path, size_bytes,
+                    reason, attempts, last_attempt_at, dest_root, preserve_timestamps
+             FROM failed_files ORDER BY last_attempt_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(FailedFileRecord {
+                id: row.get(0)?,
+                serial: row.get(1)?,
+                remote_path: row.get(2)?,
+                local_path: row.get(3)?,
+                rel_path: row.get(4)?,
+                size_bytes: row.get(5)?,
+                reason: row.get(6)?,
+                attempts: row.get(7)?,
+                last_attempt_at: row.get(8)?,
+                dest_root: row.get(9)?,
+                preserve_timestamps: row.get::<_, i64>(10)? != 0,
+            })
+        })?;
+        let mut list = Vec::new();
+        for r in rows {
+            list.push(r?);
+        }
+        Ok(list)
+    }
+
+    pub fn delete_failed_file(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM failed_files WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn clear_failed_files(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM failed_files", [])?;
+        Ok(())
+    }
+
     pub fn get_log_count(&self) -> Result<i64> {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT COUNT(*) FROM app_logs", [], |row| row.get(0))
     }
 }
-
